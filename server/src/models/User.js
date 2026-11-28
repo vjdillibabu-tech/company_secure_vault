@@ -56,15 +56,21 @@ const userSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: {
-        values: ["active", "inactive", "suspended", "pending_approval"],
+        values: ["active", "inactive", "suspended", "pending_approval", "rejected", "revoked"],
         message: "{VALUE} is not a valid status",
       },
-      default: "active",
+      default: "pending_approval",
     },
     teamId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Team",
       default: null,
+    },
+    department: {
+      type: String,
+      trim: true,
+      maxlength: [100, "Department cannot exceed 100 characters"],
+      default: "",
     },
     profilePicture: {
       type: String,
@@ -80,6 +86,28 @@ const userSchema = new mongoose.Schema(
       code: { type: String, default: null, select: false },
       expiresAt: { type: Date, default: null },
       attempts: { type: Number, default: 0 },
+    },
+
+    // ── Login Two-Factor Authentication (2FA) ──────
+    // Secure 6-digit OTP required for login.
+    // Stored as SHA-256 HMAC hash, 5-minute expiry, max 5 attempts,
+    // 60-second resend cooldown, and temporary lockout.
+    loginOTP: {
+      codeHash: { type: String, default: null, select: false },
+      expiresAt: { type: Date, default: null },
+      attempts: { type: Number, default: 0 },
+      lastSentAt: { type: Date, default: null },
+      lockedUntil: { type: Date, default: null },
+    },
+
+    // ── Password reset ──────────────────────────────
+    passwordReset: {
+      otpHash: { type: String, default: null, select: false },
+      otpExpiresAt: { type: Date, default: null },
+      attempts: { type: Number, default: 0 },
+      lastSentAt: { type: Date, default: null },
+      resetTokenHash: { type: String, default: null, select: false },
+      resetTokenExpiresAt: { type: Date, default: null },
     },
 
     // ── Password reveal OTP ────────────────────────

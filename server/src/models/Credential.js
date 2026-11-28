@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { encrypt, isEncrypted } = require("../utils/encryption");
 
 const credentialSchema = new mongoose.Schema(
   {
@@ -69,6 +70,27 @@ const credentialSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    department: {
+      type: String,
+      trim: true,
+      maxlength: [100, "Department cannot exceed 100 characters"],
+      default: "",
+      index: true,
+    },
+    assignedTo: [{
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    }],
+    revokedUsers: [{
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: [],
+    }],
+    passwordExpiresAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
     project: {
       type: String,
       trim: true,
@@ -115,13 +137,22 @@ const credentialSchema = new mongoose.Schema(
   }
 );
 
-// Backward compat — use siteName if credentialName is not set
+credentialSchema.index({ revokedUsers: 1 });
+
+// Pre-save hook: ensure siteName fallback and enforce AES-256-GCM encryption
 credentialSchema.pre("save", function () {
   if (!this.credentialName && this.siteName) {
     this.credentialName = this.siteName;
   }
   if (!this.siteName && this.credentialName) {
     this.siteName = this.credentialName;
+  }
+
+  // Defense-in-depth: Never persist plain text passwords to MongoDB
+  if (this.isModified("encryptedPassword") && this.encryptedPassword) {
+    if (!isEncrypted(this.encryptedPassword)) {
+      this.encryptedPassword = encrypt(this.encryptedPassword);
+    }
   }
 });
 

@@ -12,6 +12,18 @@ const getClientIP = (req) => {
     "unknown";
 };
 
+// Helper: Resolve Google OAuth Callback URL
+const resolveGoogleCallbackURL = () => {
+  if (process.env.GOOGLE_CALLBACK_URL) {
+    return process.env.GOOGLE_CALLBACK_URL.trim();
+  }
+  if (process.env.BACKEND_URL) {
+    const backendBase = process.env.BACKEND_URL.trim().replace(/\/+$/, "");
+    return `${backendBase}/api/auth/google/callback`;
+  }
+  return "http://localhost:5000/api/auth/google/callback";
+};
+
 // Configure Google OAuth Strategy only if credentials are provided
 if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
   passport.use(
@@ -19,7 +31,7 @@ if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
       {
         clientID: process.env.GOOGLE_CLIENT_ID,
         clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-        callbackURL: process.env.GOOGLE_CALLBACK_URL || "http://localhost:5000/api/auth/google/callback",
+        callbackURL: resolveGoogleCallbackURL(),
         passReqToCallback: true, // Pass request to callback for state validation
       },
       async (req, accessToken, refreshToken, profile, done) => {

@@ -39,11 +39,14 @@ function ProtectedRoute({ children, roles }) {
   }
 
   // Authenticated but wrong role — redirect to their own dashboard
-  // This prevents users from manually typing /dashboard/admin in the URL
-  // when they are a developer, employee, etc.
-  if (roles && !roles.includes(user.role)) {
-    const correctPath = getDashboardPath(user.role);
-    return <Navigate to={correctPath} replace />;
+  // Matches either the user's role or normalized role (admin, manager, employee)
+  if (roles) {
+    const normalizedRole = user.role === "super_admin" ? "admin" : (user.role === "developer" ? "employee" : user.role);
+    const hasRole = roles.includes(user.role) || roles.includes(normalizedRole);
+    if (!hasRole) {
+      const correctPath = getDashboardPath(user.role);
+      return <Navigate to={correctPath} replace />;
+    }
   }
 
   return children;

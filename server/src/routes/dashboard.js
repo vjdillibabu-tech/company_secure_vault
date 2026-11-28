@@ -1,6 +1,7 @@
 const express = require("express");
 const { verifyToken } = require("../middleware/auth");
-const { User, Team, Credential, AuditLog } = require("../models");
+const { User, Team, Credential, AuditLog, Department, AccessRequest, CredentialShare } = require("../models");
+const { calculateRemainingDays } = require("../services/expiryService");
 
 const router = express.Router();
 
@@ -16,41 +17,132 @@ router.get("/stats", async (req, res) => {
     const { role, userId } = req.user;
     const isAdmin = role === "super_admin" || role === "admin";
 
-    // ── 1. User stats (admin only sees counts) ──
+    // ── 1. User & Department stats ──
     let totalUsers = 0;
+    let activeUsers = 0;
+    let pendingApprovals = 0;
+    let suspendedUsers = 0;
     let totalTeams = 0;
+    let totalDepartments = 0;
+    let pendingAccessRequests = 0;
+    let activeShares = 0;
+    let departmentsSummary = [];
+    let departmentName = null;
 
     if (isAdmin) {
       totalUsers = await User.countDocuments();
+      activeUsers = await User.countDocuments({ status: "active" });
+      pendingApprovals = await User.countDocuments({ status: "pending_approval" });
+      suspendedUsers = await User.countDocuments({ status: "suspended" });
       totalTeams = await Team.countDocuments();
+      totalDepartments = await Department.countDocuments();
+      pendingAccessRequests = await AccessRequest.countDocuments({ status: "pending" });
+      activeShares = await CredentialShare.countDocuments({ status: "active" });
+
+      const depts = await Department.find()
+        .populate("managerId", "name email role status")
+        .sort({ name: 1 })
+        .lean();
+
+      departmentsSummary = await Promise.all(
+        depts.map(async (dept) => ({
+          _id: dept._id,
+          name: dept.name,
+          manager: dept.managerId?.name || "Unassigned",
+          managerEmail: dept.managerId?.email || null,
+          employeeCount: await User.countDocuments({
+            department: { $regex: new RegExp(`^${dept.name}$`, "i") },
+            status: "active",
+          }),
+          credentialCount: await Credential.countDocuments({
+            department: { $regex: new RegExp(`^${dept.name}$`, "i") },
+          }),
+        }))
+      );
+    } else if (role === "manager") {
+      const user = await User.findById(userId);
+      departmentName = user?.department?.trim() || null;
+      if (!departmentName && user) {
+        const managedDept = await Department.findOne({ managerId: user._id });
+        if (managedDept) {
+          departmentName = managedDept.name;
+          user.department = managedDept.name;
+          await user.save();
+        }
+      }
+
+      if (departmentName) {
+        const deptRegex = new RegExp(`^${departmentName.trim()}$`, "i");
+        totalUsers = await User.countDocuments({ department: deptRegex });
+        activeUsers = await User.countDocuments({ department: deptRegex, status: "active" });
+        pendingApprovals = await User.countDocuments({ department: deptRegex, status: "pending_approval" });
+        suspendedUsers = await User.countDocuments({ department: deptRegex, status: "suspended" });
+
+        const deptUsers = await User.find({ department: deptRegex }, "_id");
+        const deptUserIds = deptUsers.map((u) => u._id);
+
+        pendingAccessRequests = await AccessRequest.countDocuments({
+          status: "pending",
+          requesterId: { $in: deptUserIds },
+        });
+
+        const deptCreds = await Credential.find({
+          $or: [{ addedBy: user._id }, { department: deptRegex }],
+        }).select("_id");
+        const deptCredIds = deptCreds.map((c) => c._id);
+
+        activeShares = await CredentialShare.countDocuments({
+          status: "active",
+          $or: [
+            { sharedByUserId: user._id },
+            { sharedWithUserId: { $in: deptUserIds } },
+            { credentialId: { $in: deptCredIds } },
+            { department: deptRegex },
+          ],
+        });
+      }
     }
 
     // ── 2. Credential stats (role-scoped) ──
     let credFilter = {};
-    if (role === "super_admin") {
-      // Sees everything
+    if (isAdmin) {
+      // Admin sees everything across the entire company
       credFilter = {};
-    } else if (role === "admin") {
-      // Sees all except super_admin restricted
+    } else if (role === "manager") {
+      // Manager sees own credentials + assigned + department credentials
+      const user = await User.findById(userId);
+      const managerConditions = [{ addedBy: userId }, { assignedTo: userId }];
+      if (user?.department) {
+        managerConditions.push({ department: user.department });
+      }
+      if (user?.teamId) {
+        managerConditions.push({ teamId: user.teamId });
+      }
       credFilter = {
-        $or: [
-          { addedBy: userId },
-          { addedByRole: { $in: ["admin", "manager", "developer", "employee"] } },
+        $and: [
+          { $or: managerConditions },
+          { revokedUsers: { $ne: userId } },
         ],
       };
     } else {
-      // Manager, developer, employee — own + team credentials
+      // Employee — own + explicitly assigned + shared department credentials
       const user = await User.findById(userId);
-      if (user?.teamId) {
-        credFilter = {
-          $or: [
-            { addedBy: userId },
-            { teamId: user.teamId },
-          ],
-        };
-      } else {
-        credFilter = { addedBy: userId };
+      const employeeConditions = [{ addedBy: userId }, { assignedTo: userId }];
+      if (user?.department) {
+        employeeConditions.push({
+          department: user.department,
+          accessLevel: { $in: ["department", "team", "shared_with_team"] },
+        });
       }
+      if (user?.teamId) {
+        employeeConditions.push({ teamId: user.teamId, accessLevel: { $in: ["team", "shared_with_team"] } });
+      }
+      credFilter = {
+        $and: [
+          { $or: employeeConditions },
+          { revokedUsers: { $ne: userId } },
+        ],
+      };
     }
 
     const allCredentials = await Credential.find(credFilter).lean();
@@ -64,6 +156,7 @@ router.get("/stats", async (req, res) => {
     let breached = 0;
     let weak = 0;
     let expiring = 0;
+    let expired = 0;
     let healthy = 0;
 
     for (const cred of allCredentials) {
@@ -71,6 +164,17 @@ router.get("/stats", async (req, res) => {
         breached++;
       } else if (cred.passwordStrength !== undefined && cred.passwordStrength <= 1) {
         weak++;
+      }
+
+      if (cred.passwordExpiresAt) {
+        const rem = calculateRemainingDays(cred.passwordExpiresAt, now);
+        if (rem !== null && rem < 0) {
+          expired++;
+        } else if (rem !== null && rem <= 30) {
+          expiring++;
+        } else {
+          healthy++;
+        }
       } else if (cred.lastRotated) {
         // Expiring: last rotated > 90 days ago
         if (new Date(cred.lastRotated) < ninetyDaysAgo) {
@@ -93,7 +197,28 @@ router.get("/stats", async (req, res) => {
 
     // ── 4. Recent activity (last 10 entries) ──
     let activityFilter = {};
-    if (!isAdmin) {
+    if (isAdmin) {
+      activityFilter = {};
+    } else if (role === "manager") {
+      const user = await User.findById(userId);
+      if (user?.department) {
+        const deptRegex = new RegExp(`^${user.department.trim()}$`, "i");
+        const deptUsers = await User.find({ department: deptRegex }, "_id");
+        const deptUserIds = deptUsers.map((u) => u._id);
+        const deptCreds = await Credential.find({ department: deptRegex }, "_id");
+        const deptCredIds = deptCreds.map((c) => c._id);
+
+        activityFilter = {
+          $or: [
+            { userId: { $in: deptUserIds } },
+            { targetUserId: { $in: deptUserIds } },
+            { credentialId: { $in: deptCredIds } },
+          ],
+        };
+      } else {
+        activityFilter.userId = userId;
+      }
+    } else {
       activityFilter.userId = userId;
     }
 
@@ -176,6 +301,14 @@ router.get("/stats", async (req, res) => {
           description = `${userName} approved an access request`;
           icon = "shield";
           break;
+        case "SHARE_CREDENTIAL":
+          description = `${userName} shared a credential with ${log.targetUserId?.name || "an employee"}`;
+          icon = "key";
+          break;
+        case "REVOKE_SHARE":
+          description = `${userName} revoked shared access for a credential`;
+          icon = "alert";
+          break;
         case "ACCESS_REJECTED":
           description = `${userName} rejected an access request`;
           icon = "alert";
@@ -211,13 +344,21 @@ router.get("/stats", async (req, res) => {
     res.status(200).json({
       overview: {
         users: totalUsers,
+        activeUsers,
+        pendingApprovals,
+        suspendedUsers,
         secrets: totalCredentials,
+        departments: totalDepartments,
         teams: totalTeams,
+        pendingRequests: pendingAccessRequests,
+        activeShares,
         alerts,
+        department: departmentName,
       },
       health: {
         healthy,
         expiring,
+        expired,
         weak,
         breached,
         total: totalCredentials,
@@ -228,6 +369,7 @@ router.get("/stats", async (req, res) => {
         last30Days,
         older,
       },
+      departmentsSummary,
       isAdmin,
     });
   } catch (error) {

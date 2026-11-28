@@ -10,8 +10,8 @@ import { useAuth } from "../context/AuthContext";
  * 3. Backend verifies OTP and returns a reveal token
  * 4. Parent uses reveal token to fetch the decrypted password
  */
-function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, credentialId }) {
-  const { user, api } = useAuth();
+function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, onSuccess, credentialId }) {
+  const { api } = useAuth();
 
   // OTP input state — 6 individual digit refs
   const [otpDigits, setOtpDigits] = useState(["", "", "", "", "", ""]);
@@ -30,6 +30,7 @@ function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, cre
   // Resend cooldown
   const [resendCooldown, setResendCooldown] = useState(0);
   const resendTimerRef = useRef(null);
+  const autoCloseTimerRef = useRef(null);
 
   // Track if OTP was already sent this session (prevent double send)
   const otpSentRef = useRef(false);
@@ -54,11 +55,13 @@ function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, cre
       setResendCooldown(0);
       clearInterval(countdownRef.current);
       clearInterval(resendTimerRef.current);
+      clearTimeout(autoCloseTimerRef.current);
     }
 
     return () => {
       clearInterval(countdownRef.current);
       clearInterval(resendTimerRef.current);
+      clearTimeout(autoCloseTimerRef.current);
     };
   }, [isOpen, credentialId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -210,15 +213,22 @@ function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, cre
         credentialId,
       });
 
+      const revealToken = res.data?.revealToken;
+      if (typeof revealToken !== "string" || !revealToken) {
+        throw new Error("Verification succeeded, but no reveal token was returned. Please try again.");
+      }
+
       setStep("success");
 
-      // Notify parent with the reveal token
-      if (onVerificationSuccess) {
-        onVerificationSuccess(res.data.revealToken);
+      // Notify parent with the reveal token and credentialId
+      const callback = onVerificationSuccess || onSuccess;
+      if (callback) {
+        callback(revealToken, credentialId);
       }
 
       // Auto-close after brief success message
-      setTimeout(() => {
+      clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = setTimeout(() => {
         handleClose();
       }, 1500);
     } catch (err) {
@@ -229,7 +239,7 @@ function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, cre
         setAttemptsRemaining(0);
         setStep("input");
       } else {
-        setError(data?.message || "Verification failed. Please try again.");
+        setError(data?.message || err.message || "Verification failed. Please try again.");
         if (data?.attemptsRemaining !== undefined) {
           setAttemptsRemaining(data.attemptsRemaining);
         }
@@ -254,6 +264,7 @@ function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, cre
   const handleClose = () => {
     clearInterval(countdownRef.current);
     clearInterval(resendTimerRef.current);
+    clearTimeout(autoCloseTimerRef.current);
     if (onClose) onClose();
   };
 
@@ -269,8 +280,8 @@ function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, cre
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="w-full max-w-md mx-4 bg-white dark:bg-vault-card rounded-2xl shadow-2xl border border-gray-200 dark:border-vault-border overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
+      <div className="w-full max-w-md bg-white dark:bg-vault-card rounded-2xl shadow-2xl border border-gray-200 dark:border-vault-border max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="p-6 border-b border-gray-200 dark:border-vault-border">
           <div className="flex items-center justify-between">
@@ -384,7 +395,7 @@ function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, cre
               )}
 
               {/* OTP Input boxes */}
-              <div className="flex justify-center gap-2.5 mb-5">
+              <div className="flex justify-center gap-1.5 sm:gap-2.5 mb-5">
                 {otpDigits.map((digit, i) => (
                   <input
                     key={i}
@@ -397,7 +408,7 @@ function IdentityVerificationModal({ isOpen, onClose, onVerificationSuccess, cre
                     onKeyDown={(e) => handleKeyDown(i, e)}
                     onPaste={i === 0 ? handlePaste : undefined}
                     disabled={step === "verifying" || attemptsRemaining === 0}
-                    className={`w-12 h-14 text-center text-xl font-bold rounded-xl border-2 transition-all duration-200 outline-none
+                    className={`w-9 sm:w-12 h-11 sm:h-14 text-center text-lg sm:text-xl font-bold rounded-xl border-2 transition-all duration-200 outline-none
                       ${digit
                         ? "border-blue-500 dark:border-blue-400 bg-blue-500/5 text-gray-900 dark:text-gray-100"
                         : "border-gray-200 dark:border-vault-border bg-white dark:bg-vault-dark text-gray-900 dark:text-gray-100"

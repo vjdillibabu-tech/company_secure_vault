@@ -2,68 +2,38 @@
  * ────────────────────────────────────────────────────────────────
  * Role Configuration — Single Source of Truth
  * ────────────────────────────────────────────────────────────────
- * Every role in the Company Password Vault is defined here.
- * To add a new role, simply append a new entry to the ROLES array.
- * The registration page, role info card, and all role-related UIs
- * consume this config — no rewriting required.
+ * Supports 3 primary roles:
+ * 1. Admin   — Full company security, system control, user & department management.
+ * 2. Manager — Department-level credential administration & employee access approvals.
+ * 3. Employee— Daily work credentials & requesting access to restricted resources.
  * ────────────────────────────────────────────────────────────────
  */
 
 const ROLES = [
   {
-    value: "super_admin",
-    label: "Super Admin",
-    icon: "👑",
-    accessLevel: "FULL",
-    accessLevelLabel: "Full Access",
-    badgeColor: "from-amber-500 to-orange-600",
-    badgeBg: "bg-amber-500/10 border-amber-500/30 text-amber-600",
-    accentColor: "#f59e0b",
-    responsibility: "Full company security & system control.",
-    vaultAccess: "Full access to the entire company vault.",
-    canDo: [
-      "Manage all users",
-      "Create/edit/delete roles",
-      "Manage Admins",
-      "Manage Managers",
-      "Manage vault permissions",
-      "View all credentials",
-      "Manage teams",
-      "View complete audit logs",
-      "Approve emergency access",
-      "Revoke access",
-      "Manage security policies",
-    ],
-    cannotDo: ["Nothing — full access within the company vault"],
-    dashboardPath: "/dashboard/super-admin",
-    dashboardLabel: "Super Admin Dashboard",
-  },
-  {
     value: "admin",
     label: "Admin",
     icon: "🛡️",
-    accessLevel: "HIGH",
-    accessLevelLabel: "High Access",
-    badgeColor: "from-blue-500 to-indigo-600",
-    badgeBg: "bg-blue-500/10 border-blue-500/30 text-blue-600",
-    accentColor: "#3b82f6",
-    responsibility: "Users, teams & permissions management.",
-    vaultAccess: "High-level administrative access.",
+    accessLevel: "FULL",
+    accessLevelLabel: "Full Access",
+    badgeColor: "from-purple-500 to-indigo-600",
+    badgeBg: "bg-purple-500/10 border-purple-500/30 text-purple-600 dark:text-purple-400",
+    accentColor: "#8b5cf6",
+    responsibility: "Full company security, system control & user management.",
+    vaultAccess: "Complete access to all company credentials & departments.",
+    allowSelfRegistration: false,
     canDo: [
-      "Manage users",
-      "Manage Manager and Employee access",
-      "Create and manage vault resources",
-      "View approved credentials",
-      "Manage permissions",
-      "View audit logs",
-      "Approve access requests",
-      "Revoke access",
+      "Manage all users and employees",
+      "Create and manage departments",
+      "Assign Managers and Employees",
+      "Add, edit and delete company credentials",
+      "Manage role-based permissions",
+      "Assign credentials to departments and employees",
+      "Approve or reject access requests",
+      "View all company audit logs",
+      "Monitor company security activities",
     ],
-    cannotDo: [
-      "Modify Super Admin",
-      "Change Super Admin permissions",
-      "Access restricted Super Admin settings",
-    ],
+    cannotDo: ["Cannot self-register (must be assigned by an existing Admin)"],
     dashboardPath: "/dashboard/admin",
     dashboardLabel: "Admin Dashboard",
   },
@@ -71,56 +41,30 @@ const ROLES = [
     value: "manager",
     label: "Manager",
     icon: "👨‍💼",
-    accessLevel: "TEAM",
-    accessLevelLabel: "Team Access",
-    badgeColor: "from-emerald-500 to-teal-600",
-    badgeBg: "bg-emerald-500/10 border-emerald-500/30 text-emerald-600",
-    accentColor: "#10b981",
-    responsibility: "Team members & access approvals.",
-    vaultAccess: "Team-based access.",
+    accessLevel: "DEPARTMENT",
+    accessLevelLabel: "Department Access",
+    badgeColor: "from-blue-500 to-cyan-600",
+    badgeBg: "bg-blue-500/10 border-blue-500/30 text-blue-600 dark:text-blue-400",
+    accentColor: "#0284c7",
+    responsibility: "Department-level credentials & employee access approvals.",
+    vaultAccess: "Department-scoped access; strictly restricted from other departments.",
+    allowSelfRegistration: true,
     canDo: [
-      "Manage assigned team members",
-      "Approve Employee access requests",
-      "View credentials assigned to their team",
-      "Request temporary access",
-      "Review team activity",
-      "View relevant audit logs",
+      "View department employees",
+      "Manage department credentials",
+      "Add and update authorized credentials",
+      "Assign credentials to department employees",
+      "Review employee access requests",
+      "Approve or reject department-level requests",
+      "View department activity logs",
     ],
     cannotDo: [
-      "Manage Admins",
-      "Manage Super Admins",
-      "Modify company-wide security settings",
-      "Access credentials outside their assigned team",
+      "Manage Admins or modify other departments' credentials",
+      "Access company-wide audit logs",
+      "Change company security policies",
     ],
     dashboardPath: "/dashboard/manager",
     dashboardLabel: "Manager Dashboard",
-  },
-  {
-    value: "developer",
-    label: "Developer",
-    icon: "💻",
-    accessLevel: "ASSIGNED",
-    accessLevelLabel: "Assigned Access",
-    badgeColor: "from-violet-500 to-purple-600",
-    badgeBg: "bg-violet-500/10 border-violet-500/30 text-violet-600",
-    accentColor: "#8b5cf6",
-    responsibility: "Development credentials & resources.",
-    vaultAccess: "Development-related credentials only.",
-    canDo: [
-      "Access assigned development credentials",
-      "Access development API keys",
-      "Access development database credentials",
-      "Request temporary production access",
-      "Request emergency access when required",
-    ],
-    cannotDo: [
-      "Manage users",
-      "Manage roles",
-      "Modify company-wide permissions",
-      "Access credentials without permission",
-    ],
-    dashboardPath: "/dashboard/developer",
-    dashboardLabel: "Developer Dashboard",
   },
   {
     value: "employee",
@@ -129,22 +73,24 @@ const ROLES = [
     accessLevel: "LIMITED",
     accessLevelLabel: "Limited Access",
     badgeColor: "from-slate-500 to-gray-600",
-    badgeBg: "bg-slate-500/10 border-slate-500/30 text-slate-600",
+    badgeBg: "bg-slate-500/10 border-slate-500/30 text-slate-600 dark:text-slate-400",
     accentColor: "#64748b",
-    responsibility: "Daily work-related credentials.",
-    vaultAccess: "Limited, permission-based access.",
+    responsibility: "Assigned daily work credentials & access requests.",
+    vaultAccess: "Limited to assigned credentials and authorized department resources.",
+    allowSelfRegistration: true,
     canDo: [
-      "View credentials explicitly assigned to them",
-      "Request access to additional resources",
-      "Request temporary access",
+      "View assigned credentials",
+      "Search available credentials",
+      "Request access to restricted credentials",
+      "View or copy passwords only when authorized (Zero-Trust OTP)",
       "View their own access history",
+      "Update their personal profile",
     ],
     cannotDo: [
-      "Manage users",
-      "Manage roles",
-      "Approve other users",
-      "Access unassigned credentials",
-      "View company-wide audit logs",
+      "Manage company users or roles",
+      "Modify restricted credentials",
+      "Approve access requests",
+      "Access unassigned company credentials",
     ],
     dashboardPath: "/dashboard/employee",
     dashboardLabel: "Employee Dashboard",
@@ -152,12 +98,17 @@ const ROLES = [
 ];
 
 /**
- * Get a role config by its value (e.g. "super_admin")
+ * Get a role config by its value (e.g. "admin", "manager", "employee")
+ * Handles legacy aliases ("super_admin" -> "admin", "developer" -> "employee")
  */
-export const getRoleByValue = (value) => ROLES.find((r) => r.value === value) || null;
+export const getRoleByValue = (value) => {
+  if (value === "super_admin") return ROLES.find((r) => r.value === "admin") || null;
+  if (value === "developer") return ROLES.find((r) => r.value === "employee") || null;
+  return ROLES.find((r) => r.value === value) || null;
+};
 
 /**
- * Get all role values as a flat array (for validation)
+ * Get all role values as a flat array
  */
 export const ROLE_VALUES = ROLES.map((r) => r.value);
 

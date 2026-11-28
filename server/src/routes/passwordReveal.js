@@ -2,7 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const { verifyToken, getClientIP } = require("../middleware/auth");
-const { User, Credential, AuditLog } = require("../models");
+const { User, Credential, AuditLog, CredentialShare, Department } = require("../models");
 const { encrypt, decrypt } = require("../utils/encryption");
 const { sendEmailOTP, OTP_LENGTH } = require("../utils/otp");
 const {
@@ -65,16 +65,104 @@ router.post("/request-otp", async (req, res) => {
       return res.status(400).json({ message: "Credential ID is required." });
     }
 
-    // Verify credential exists and user has access
+    // Verify credential exists
     const credential = await Credential.findById(credentialId);
     if (!credential) {
       return res.status(404).json({ message: "Credential not found." });
+    }
+
+    // ═══ RBAC: Verify user has access BEFORE sending OTP ═══
+    if (role !== "admin" && role !== "super_admin") {
+      const isRevoked = credential.revokedUsers?.some(
+        (id) => id.toString() === userId.toString()
+      );
+      if (isRevoked) {
+        await AuditLog.create({
+          userId,
+          userRole: role,
+          action: "UNAUTHORIZED_ATTEMPT",
+          credentialId: credential._id,
+          details: "Attempted to request OTP on revoked credential",
+          ipAddress: getClientIP(req),
+          result: "denied",
+        });
+        return res.status(403).json({
+          message: "Access to this credential has been revoked for your account.",
+        });
+      }
+
+      const requestingUser = await User.findById(userId);
+      const isOwner = credential.addedBy?.toString() === userId;
+      const isAssigned = credential.assignedTo?.some((id) => id.toString() === userId);
+      const isSameDept = requestingUser?.department && credential.department &&
+        requestingUser.department.trim().toLowerCase() === credential.department.trim().toLowerCase();
+      const isSameTeam = requestingUser?.teamId && credential.teamId &&
+        requestingUser.teamId.toString() === credential.teamId.toString();
+
+      const activeShare = await CredentialShare.findOne({
+        credentialId: credential._id,
+        sharedWithUserId: userId,
+        status: "active",
+      });
+
+      let isManagedDept = false;
+      if (role === "manager" && credential.department && Department) {
+        isManagedDept = await Department.exists({
+          managerId: userId,
+          name: { $regex: new RegExp(`^${credential.department.trim()}$`, "i") },
+        });
+      }
+
+      if (role === "manager") {
+        if (!isOwner && !isAssigned && !isSameDept && !isSameTeam && !activeShare && !isManagedDept) {
+          return res.status(403).json({ message: "Access denied to this credential." });
+        }
+      } else {
+        // Employee
+        const isShared = (isSameDept || isSameTeam) &&
+          ["department", "team", "shared_with_team"].includes(credential.accessLevel);
+        if (!isOwner && !isAssigned && !isShared && !activeShare) {
+          return res.status(403).json({ message: "Access denied to this credential." });
+        }
+
+        // Check if employee only has view_details permission
+        if (activeShare && activeShare.permission === "view_details" && !isOwner) {
+          await AuditLog.create({
+            userId,
+            userRole: role,
+            action: "UNAUTHORIZED_ATTEMPT",
+            credentialId: credential._id,
+            details: "Attempted to request OTP with view_details permission only",
+            ipAddress: getClientIP(req),
+            result: "denied",
+          });
+          return res.status(403).json({
+            message: "You have view-only access to this credential. Password reveal is not permitted.",
+          });
+        }
+      }
     }
 
     // Fetch user with the passwordRevealOTP field
     const user = await User.findById(userId).select("+passwordRevealOTP.codeHash");
     if (!user) {
       return res.status(404).json({ message: "User not found." });
+    }
+
+    // ═══ Validate SMTP is configured ═══
+    const smtpUser = process.env.SMTP_USER;
+    const smtpPass = process.env.SMTP_PASS;
+    const isSmtpPlaceholder = !smtpUser || !smtpPass ||
+      smtpUser === "your-email@gmail.com" ||
+      smtpPass === "your-gmail-app-password";
+
+    // In production, block OTP if SMTP is not configured.
+    // In development, the OTP utility falls back to console logging.
+    if (isSmtpPlaceholder && process.env.NODE_ENV === "production") {
+      console.error("SMTP not configured — cannot send OTP email in production.");
+      return res.status(503).json({
+        message: "Email service is not configured. Please contact an administrator.",
+      });
     }
 
     // ═══ Rate Limiting: Don't resend if cooldown hasn't elapsed ═══
@@ -104,7 +192,7 @@ router.post("/request-otp", async (req, res) => {
     };
     await user.save();
 
-    // Send OTP to user's email
+    // Send OTP to user's email (uses backend-verified email, never frontend input)
     await sendEmailOTP(user.email, plainOTP);
 
     res.status(200).json({
@@ -165,6 +253,16 @@ router.post("/verify-otp", async (req, res) => {
       return res.status(400).json({
         message: "Verification code does not match this credential. Please request a new code.",
       });
+    }
+
+    // ═══ Validate credential is not revoked for this user ═══
+    if (role !== "admin" && role !== "super_admin") {
+      const credential = await Credential.findById(credentialId);
+      if (credential?.revokedUsers?.some((id) => id.toString() === userId.toString())) {
+        return res.status(403).json({
+          message: "Access to this credential has been revoked for your account.",
+        });
+      }
     }
 
     // ═══ Validate max attempts ═══
@@ -328,33 +426,73 @@ router.get("/:credentialId/reveal", async (req, res) => {
     }
 
     // ═══ RBAC: Verify user has access to this credential ═══
-    if (role !== "super_admin") {
+    if (role !== "admin" && role !== "super_admin") {
+      const isRevoked = credential.revokedUsers?.some(
+        (id) => id.toString() === userId.toString()
+      );
+      if (isRevoked) {
+        await AuditLog.create({
+          userId,
+          userRole: role,
+          action: "UNAUTHORIZED_ATTEMPT",
+          credentialId: credential._id,
+          details: "Attempted password reveal on revoked credential",
+          ipAddress: getClientIP(req),
+          result: "denied",
+        });
+        return res.status(403).json({
+          message: "Access to this credential has been revoked for your account.",
+        });
+      }
+
       const user = await User.findById(userId);
       const isOwner = credential.addedBy?.toString() === userId;
-      const isSameTeam = user.teamId && credential.teamId &&
+      const isAssigned = credential.assignedTo?.some((id) => id.toString() === userId);
+      const isSameDept = user?.department && credential.department &&
+        user.department.trim().toLowerCase() === credential.department.trim().toLowerCase();
+      const isSameTeam = user?.teamId && credential.teamId &&
         user.teamId.toString() === credential.teamId.toString();
 
-      if (role === "admin") {
-        if (credential.addedByRole === "super_admin" && credential.accessLevel === "restricted") {
-          return res.status(403).json({ message: "Access denied to this credential." });
-        }
-      } else if (role === "manager") {
-        if (!isOwner && !isSameTeam) {
-          return res.status(403).json({ message: "Access denied to this credential." });
-        }
-      } else if (role === "developer") {
-        const allowedCategories = getAllowedCategories("developer");
-        if (!isOwner && (!isSameTeam || !allowedCategories.includes(credential.category))) {
+      const activeShare = await CredentialShare.findOne({
+        credentialId: credential._id,
+        sharedWithUserId: userId,
+        status: "active",
+      });
+
+      let isManagedDept = false;
+      if (role === "manager" && credential.department && Department) {
+        isManagedDept = await Department.exists({
+          managerId: userId,
+          name: { $regex: new RegExp(`^${credential.department.trim()}$`, "i") },
+        });
+      }
+
+      if (role === "manager") {
+        if (!isOwner && !isAssigned && !isSameDept && !isSameTeam && !activeShare && !isManagedDept) {
           return res.status(403).json({ message: "Access denied to this credential." });
         }
       } else {
         // Employee
-        if (!isOwner && !isSameTeam) {
+        const isShared = (isSameDept || isSameTeam) &&
+          ["department", "team", "shared_with_team"].includes(credential.accessLevel);
+        if (!isOwner && !isAssigned && !isShared && !activeShare) {
           return res.status(403).json({ message: "Access denied to this credential." });
         }
-        const allowedCategories = getAllowedCategories("employee");
-        if (!isOwner && !allowedCategories.includes(credential.category)) {
-          return res.status(403).json({ message: "Access denied to this credential." });
+
+        // Check if employee only has view_details permission
+        if (activeShare && activeShare.permission === "view_details" && !isOwner) {
+          await AuditLog.create({
+            userId,
+            userRole: role,
+            action: "UNAUTHORIZED_ATTEMPT",
+            credentialId: credential._id,
+            details: "Attempted password reveal with view_details permission only",
+            ipAddress: getClientIP(req),
+            result: "denied",
+          });
+          return res.status(403).json({
+            message: "You have view-only access to this credential. Password reveal is not permitted.",
+          });
         }
       }
     }
@@ -367,11 +505,11 @@ router.get("/:credentialId/reveal", async (req, res) => {
       decryptedPassword = "[decryption failed]";
     }
 
-    // Log successful password reveal
+    // Log successful password reveal with the specific audit action
     await AuditLog.create({
       userId,
       userRole: role,
-      action: "PASSWORD_REVEALED",
+      action: "CREDENTIAL_PASSWORD_REVEALED",
       credentialId,
       resource: "credential",
       resourceId: credential._id.toString(),

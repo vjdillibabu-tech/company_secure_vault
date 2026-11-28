@@ -5,10 +5,15 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import ForgotPassword from "./pages/ForgotPassword";
 import Dashboard from "./pages/Dashboard";
+import AdminDashboard from "./pages/AdminDashboard";
+import ManagerDashboard from "./pages/ManagerDashboard";
+import EmployeeDashboard from "./pages/EmployeeDashboard";
 import AuditLogPage from "./pages/AuditLogPage";
 import TeamsPage from "./pages/TeamsPage";
 import ProfilePage from "./pages/ProfilePage";
+import PasswordGeneratorPage from "./pages/PasswordGeneratorPage";
 import VerificationSuccess from "./pages/VerificationSuccess";
 import NotFound from "./pages/NotFound";
 import { getDashboardPath } from "./config/credentialConfig";
@@ -38,6 +43,8 @@ function AppContent() {
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ForgotPassword />} />
           <Route path="/verification-success" element={<VerificationSuccess />} />
 
           {/* ── Role-Based Dashboard Routes ── */}
@@ -65,52 +72,54 @@ function AppContent() {
            * the backend enforces real authorization on all API calls.
            */}
 
-          {/* Super Admin Dashboard — super_admin only */}
+          {/* Super Admin Dashboard redirect to Admin Dashboard */}
           <Route
             path="/dashboard/super-admin"
-            element={
-              <ProtectedRoute roles={["super_admin"]}>
-                <Dashboard />
-              </ProtectedRoute>
-            }
+            element={<Navigate to="/dashboard/admin" replace />}
           />
 
-          {/* Admin Dashboard — admin only */}
+          {/* Admin Dashboard — Admin only */}
           <Route
             path="/dashboard/admin"
             element={
-              <ProtectedRoute roles={["admin"]}>
+              <ProtectedRoute roles={["admin", "super_admin"]}>
+                <AdminDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Admin Credential Vault — Admin only */}
+          <Route
+            path="/admin/credentials"
+            element={
+              <ProtectedRoute roles={["admin", "super_admin"]}>
                 <Dashboard />
               </ProtectedRoute>
             }
           />
 
-          {/* Manager Dashboard — manager only */}
+          {/* Manager Dashboard — Manager only */}
           <Route
             path="/dashboard/manager"
             element={
               <ProtectedRoute roles={["manager"]}>
-                <Dashboard />
+                <ManagerDashboard />
               </ProtectedRoute>
             }
           />
 
-          {/* Developer Dashboard — developer only */}
+          {/* Developer Dashboard redirect to Employee Dashboard */}
           <Route
             path="/dashboard/developer"
-            element={
-              <ProtectedRoute roles={["developer"]}>
-                <Dashboard />
-              </ProtectedRoute>
-            }
+            element={<Navigate to="/dashboard/employee" replace />}
           />
 
-          {/* Employee Dashboard — employee only */}
+          {/* Employee Dashboard — Employee only */}
           <Route
             path="/dashboard/employee"
             element={
-              <ProtectedRoute roles={["employee"]}>
-                <Dashboard />
+              <ProtectedRoute roles={["employee", "developer"]}>
+                <EmployeeDashboard />
               </ProtectedRoute>
             }
           />
@@ -121,6 +130,16 @@ function AppContent() {
             element={
               <ProtectedRoute>
                 <ProfilePage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* ── Password Generator — all authenticated users ── */}
+          <Route
+            path="/password-generator"
+            element={
+              <ProtectedRoute>
+                <PasswordGeneratorPage />
               </ProtectedRoute>
             }
           />

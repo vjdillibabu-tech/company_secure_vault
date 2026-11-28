@@ -3,9 +3,17 @@ const dns = require("dns");
 const fs = require("fs");
 const path = require("path");
 
-// Force Google DNS to resolve mongodb+srv:// SRV records
-// (user's ISP DNS cannot resolve Atlas SRV records)
-dns.setServers(["8.8.8.8", "8.8.4.4"]);
+// DNS Resolution: Prefer system default DNS resolution (standard for cloud platforms like Render).
+// If custom DNS servers are explicitly provided via DNS_SERVERS (comma-separated), apply them.
+if (process.env.DNS_SERVERS) {
+  const customServers = process.env.DNS_SERVERS
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (customServers.length > 0) {
+    dns.setServers(customServers);
+  }
+}
 
 // File where the active MongoDB URI is written so seed scripts can find it
 const URI_FILE = path.join(__dirname, "..", ".active-mongo-uri");
@@ -26,7 +34,11 @@ const connectDB = async () => {
     });
     console.log(`✅ MongoDB connected: ${conn.connection.host}`);
     // Write the active URI so seed scripts can find it
-    fs.writeFileSync(URI_FILE, uri);
+    try {
+      fs.writeFileSync(URI_FILE, uri);
+    } catch (_) {
+      // Non-fatal if URI file cannot be written in restricted container filesystems
+    }
   } catch (err) {
     console.error(`❌ MongoDB connection failed: ${err.message}`);
     console.error("");
@@ -35,7 +47,8 @@ const connectDB = async () => {
     console.error("2. If using MongoDB Atlas: Check your MONGO_URI credentials in .env file");
     console.error("3. Ensure your IP is whitelisted in MongoDB Atlas if using cloud database");
     console.error("");
-    console.error(`Current MONGO_URI: ${uri}`);
+    const sanitizedUri = uri.replace(/\/\/[^:]+:[^@]+@/, "//***:***@");
+    console.error(`Target MONGO_URI: ${sanitizedUri}`);
     process.exit(1);
   }
 };

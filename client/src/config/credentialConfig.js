@@ -8,13 +8,13 @@
  * ────────────────────────────────────────────────────────────────
  */
 
-// Dashboard redirect paths per role
+// Dashboard redirect paths per role (Admin, Manager, Employee)
 export const ROLE_DASHBOARD_PATHS = {
-  super_admin: "/dashboard/super-admin",
   admin: "/dashboard/admin",
+  super_admin: "/dashboard/admin", // mapped to admin
   manager: "/dashboard/manager",
-  developer: "/dashboard/developer",
   employee: "/dashboard/employee",
+  developer: "/dashboard/employee", // mapped to employee
 };
 
 /**
@@ -137,48 +137,49 @@ export function getCategoryColor(categoryValue) {
   return CATEGORY_COLORS[categoryValue] || "from-gray-500/20 to-slate-500/20 border-gray-500/30 hover:border-gray-400";
 }
 
-// Role display configs
+// Role display configs (Admin, Manager, Employee)
 export const ROLE_DISPLAY = {
-  super_admin: {
-    label: "Super Admin",
-    icon: "👑",
-    color: "text-amber-500",
-    bgColor: "bg-amber-500/10",
-    borderColor: "border-amber-500/20",
-    gradientFrom: "from-amber-500",
-    gradientTo: "to-orange-600",
-  },
   admin: {
     label: "Admin",
     icon: "🛡️",
-    color: "text-blue-500",
-    bgColor: "bg-blue-500/10",
-    borderColor: "border-blue-500/20",
-    gradientFrom: "from-blue-500",
+    color: "text-purple-600 dark:text-purple-400",
+    bgColor: "bg-purple-500/10",
+    borderColor: "border-purple-500/20",
+    gradientFrom: "from-purple-500",
     gradientTo: "to-indigo-600",
   },
   manager: {
     label: "Manager",
     icon: "👨‍💼",
-    color: "text-emerald-500",
-    bgColor: "bg-emerald-500/10",
-    borderColor: "border-emerald-500/20",
-    gradientFrom: "from-emerald-500",
-    gradientTo: "to-teal-600",
-  },
-  developer: {
-    label: "Developer",
-    icon: "💻",
-    color: "text-violet-500",
-    bgColor: "bg-violet-500/10",
-    borderColor: "border-violet-500/20",
-    gradientFrom: "from-violet-500",
-    gradientTo: "to-purple-600",
+    color: "text-blue-600 dark:text-blue-400",
+    bgColor: "bg-blue-500/10",
+    borderColor: "border-blue-500/20",
+    gradientFrom: "from-blue-500",
+    gradientTo: "to-cyan-600",
   },
   employee: {
     label: "Employee",
     icon: "👤",
-    color: "text-slate-500",
+    color: "text-slate-600 dark:text-slate-400",
+    bgColor: "bg-slate-500/10",
+    borderColor: "border-slate-500/20",
+    gradientFrom: "from-slate-500",
+    gradientTo: "to-gray-600",
+  },
+  // Legacy aliases for backward compatibility
+  super_admin: {
+    label: "Admin",
+    icon: "🛡️",
+    color: "text-purple-600 dark:text-purple-400",
+    bgColor: "bg-purple-500/10",
+    borderColor: "border-purple-500/20",
+    gradientFrom: "from-purple-500",
+    gradientTo: "to-indigo-600",
+  },
+  developer: {
+    label: "Employee",
+    icon: "👤",
+    color: "text-slate-600 dark:text-slate-400",
     bgColor: "bg-slate-500/10",
     borderColor: "border-slate-500/20",
     gradientFrom: "from-slate-500",

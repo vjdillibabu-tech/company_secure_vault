@@ -1,18 +1,21 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+const UserSession = require("../models/UserSession");
 
 // ──────────────────────────────────────────────
 // Role hierarchy (higher rank = more privileges)
+// 3 Primary Roles: admin, manager, employee
+// (super_admin & developer aliased for backward compatibility)
 // ──────────────────────────────────────────────
 const ROLE_HIERARCHY = {
-  super_admin: 5,
-  admin: 4,
-  manager: 3,
-  developer: 2,
+  admin: 3,
+  super_admin: 3,
+  manager: 2,
   employee: 1,
+  developer: 1,
 };
 
-const ALL_ROLES = Object.keys(ROLE_HIERARCHY);
+const ALL_ROLES = ["admin", "manager", "employee"];
 
 /**
  * Middleware: authenticateUser — Verify JWT and retrieve role from DB.
@@ -32,6 +35,11 @@ const authenticateUser = async (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
+    // Reject temporary login 2FA challenge tokens — they are NOT authenticated session tokens
+    if (decoded.type === "login_2fa") {
+      return res.status(401).json({ message: "Two-factor authentication required. Please complete 2FA verification." });
+    }
+
     // ═══ CRITICAL: Always fetch role from database, not JWT ═══
     const user = await User.findById(decoded.userId);
     if (!user) {
@@ -45,14 +53,63 @@ const authenticateUser = async (req, res, next) => {
     if (user.status === "inactive") {
       return res.status(403).json({ message: "Your account is inactive." });
     }
+    if (user.status === "pending_approval") {
+      return res.status(403).json({ message: "Your account is pending approval." });
+    }
+    if (user.status === "rejected") {
+      return res.status(403).json({ message: "Your account registration has been rejected." });
+    }
+    if (user.status === "revoked") {
+      return res.status(403).json({ message: "Your account access has been revoked." });
+    }
+
+    // ═══ SESSION VALIDATION (Requirement 8) ═══
+    // When JWT contains sessionId, verify that session exists, belongs to user, is ACTIVE, and not expired
+    if (decoded.sessionId) {
+      const session = await UserSession.findOne({
+        sessionId: decoded.sessionId,
+        userId: user._id,
+      });
+
+      if (!session) {
+        return res.status(401).json({ message: "Session not found or invalid. Please sign in again." });
+      }
+
+      if (session.status !== "ACTIVE") {
+        return res.status(401).json({ message: "Session is no longer active. Please sign in again." });
+      }
+
+      if (session.expiresAt && new Date() > new Date(session.expiresAt)) {
+        session.status = "EXPIRED";
+        await session.save().catch(() => {});
+        return res.status(401).json({ message: "Session has expired. Please sign in again." });
+      }
+
+      // Safe throttled lastActive update (at most once every 60 seconds)
+      const now = Date.now();
+      if (!session.lastActiveAt || now - new Date(session.lastActiveAt).getTime() > 60000) {
+        session.lastActiveAt = new Date(now);
+        session.save().catch(() => {});
+      }
+
+      req.sessionDoc = session;
+    }
+
+    // Normalize to 3 core roles: admin, manager, employee
+    const normalizedRole = user.role === "super_admin"
+      ? "admin"
+      : (user.role === "developer" ? "employee" : user.role);
 
     // Attach DB-verified user info to request
     // SECURITY: The role comes from the DATABASE, never from JWT or request body
     req.user = {
       userId: user._id.toString(),
-      role: user.role, // From DATABASE, not JWT
+      sessionId: decoded.sessionId || null,
+      role: normalizedRole, // Normalized to 3 roles: admin, manager, employee
+      dbRole: user.role,    // Raw DB role for audit/compat
       username: user.username,
       teamId: user.teamId,
+      department: user.department || "",
       name: user.name,
       email: user.email,
       status: user.status,
@@ -75,7 +132,8 @@ const verifyToken = authenticateUser;
 
 /**
  * Middleware factory: authorizeRole — Restrict access to specific roles.
- * Usage: authorizeRole("admin", "super_admin")
+ * Supports the 3 standard roles: admin, manager, employee.
+ * Usage: authorizeRole("admin", "manager")
  */
 const authorizeRole = (...roles) => {
   return (req, res, next) => {
@@ -83,18 +141,26 @@ const authorizeRole = (...roles) => {
       return res.status(401).json({ message: "Authentication required." });
     }
 
-    // super_admin always has access
-    if (req.user.role === "super_admin") {
+    // admin always has access to administrative routes
+    if (req.user.role === "admin" || req.user.dbRole === "super_admin") {
+      if (roles.includes("admin") || roles.includes("super_admin")) {
+        return next();
+      }
+    }
+
+    const expandedRoles = roles.flatMap((r) => {
+      if (r === "admin") return ["admin", "super_admin"];
+      if (r === "employee") return ["employee", "developer"];
+      return [r];
+    });
+
+    if (expandedRoles.includes(req.user.role) || expandedRoles.includes(req.user.dbRole)) {
       return next();
     }
 
-    if (!roles.includes(req.user.role)) {
-      return res.status(403).json({
-        message: `Access denied. Required role: ${roles.join(" or ")}.`,
-      });
-    }
-
-    next();
+    return res.status(403).json({
+      message: `Access denied. Required role: ${roles.join(" or ")}.`,
+    });
   };
 };
 
@@ -112,8 +178,8 @@ const authorizePermission = (checkFn) => {
       return res.status(401).json({ message: "Authentication required." });
     }
 
-    // super_admin bypasses permission checks
-    if (req.user.role === "super_admin") {
+    // admin bypasses permission checks
+    if (req.user.role === "admin" || req.user.dbRole === "super_admin") {
       return next();
     }
 

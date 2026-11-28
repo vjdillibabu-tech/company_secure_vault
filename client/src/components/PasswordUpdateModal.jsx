@@ -67,8 +67,8 @@ function PasswordUpdateModal({ isOpen, onClose, credential, onPasswordUpdated })
   if (!isOpen || !credential) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="w-full max-w-md mx-4 bg-white dark:bg-vault-card rounded-2xl shadow-2xl border border-gray-200 dark:border-vault-border">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
+      <div className="w-full max-w-md bg-white dark:bg-vault-card rounded-2xl shadow-2xl border border-gray-200 dark:border-vault-border max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="p-6 border-b border-gray-200 dark:border-vault-border">
           <div className="flex items-center justify-between">

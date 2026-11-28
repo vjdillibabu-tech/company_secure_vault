@@ -54,19 +54,24 @@ router.get("/", async (req, res) => {
       const teams = await Team.find()
         .populate("adminId", "name email")
         .populate("members", "name email role");
-      return res.status(200).json({ teams });
+      const user = await User.findById(userId);
+      return res.status(200).json({ teams, department: user?.department || null });
     }
 
     // manager sees only their own team
     if (role === "manager") {
       const user = await User.findById(userId);
-      if (!user.teamId) {
-        return res.status(200).json({ teams: [] });
+      const teamQueries = [];
+      if (user.teamId) {
+        teamQueries.push({ _id: user.teamId });
       }
-      const team = await Team.findById(user.teamId)
+      teamQueries.push({ adminId: userId });
+      teamQueries.push({ members: userId });
+
+      const teams = await Team.find({ $or: teamQueries })
         .populate("adminId", "name email")
         .populate("members", "name email role");
-      return res.status(200).json({ teams: team ? [team] : [] });
+      return res.status(200).json({ teams, department: user.department || null });
     }
 
     // employee and auditor cannot list teams

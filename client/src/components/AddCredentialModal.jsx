@@ -15,8 +15,10 @@ import { getCategoryIcon, getCategoryColor, getRoleDisplay } from "../config/cre
  * API so the frontend never overrides access control.
  * ────────────────────────────────────────────────────────
  */
-function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
+function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential, department: initialDepartment }) {
   const { api, user } = useAuth();
+  const [fetchedDepartment, setFetchedDepartment] = useState("");
+  const effectiveManagerDept = initialDepartment || user?.department || fetchedDepartment || "";
 
   // ── Permission state (from backend) ───────────────
   const [permissions, setPermissions] = useState(null);
@@ -32,10 +34,20 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
   const [password, setPassword] = useState("");
   const [websiteUrl, setWebsiteUrl] = useState(editingCredential?.websiteUrl || "");
   const [environment, setEnvironment] = useState(editingCredential?.environment || "");
-  const [accessLevel, setAccessLevel] = useState(editingCredential?.accessLevel || "private");
+  const [accessLevel, setAccessLevel] = useState(
+    editingCredential?.accessLevel || (user?.role === "manager" ? "department" : "private")
+  );
+  const [department, setDepartment] = useState(
+    editingCredential?.department || effectiveManagerDept || ""
+  );
   const [team, setTeam] = useState(editingCredential?.teamId || "");
   const [project, setProject] = useState(editingCredential?.project || "");
   const [description, setDescription] = useState(editingCredential?.description || "");
+  const [passwordExpiresAt, setPasswordExpiresAt] = useState(
+    editingCredential?.passwordExpiresAt
+      ? new Date(editingCredential.passwordExpiresAt).toISOString().split("T")[0]
+      : ""
+  );
 
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -44,6 +56,8 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
   const [breachWarning, setBreachWarning] = useState("");
   const [breachShake, setBreachShake] = useState(false);
   const [teams, setTeams] = useState([]);
+  const [loadingTeams, setLoadingTeams] = useState(false);
+  const [teamsError, setTeamsError] = useState("");
 
   // ── Access Request state ───────────────────────────
   const [showAccessRequest, setShowAccessRequest] = useState(false);
@@ -55,6 +69,43 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
   const isEditing = !!editingCredential;
   const roleDisplay = getRoleDisplay(user?.role);
 
+  const getDefaultAccessLevel = (perms) => {
+    const p = perms || permissions;
+    if (p?.accessLevels?.length > 0) {
+      const canUseDept = p.accessLevels.some((al) => al.value === "department");
+      return user?.role === "manager" && canUseDept ? "department" : p.accessLevels[0].value;
+    }
+    return user?.role === "manager" ? "department" : "private";
+  };
+
+  const resetForm = (deptOverride) => {
+    setStep(1);
+    setSelectedCategory("");
+    setCredentialName("");
+    setUsername("");
+    setPassword("");
+    setWebsiteUrl("");
+    setEnvironment("");
+    setTeam("");
+    setProject("");
+    setDescription("");
+    setPasswordExpiresAt("");
+    setError("");
+    setShowPassword(false);
+    setShowGenerator(false);
+    setBreachWarning("");
+    setBreachShake(false);
+    setAccessLevel(getDefaultAccessLevel());
+    setDepartment(deptOverride !== undefined ? deptOverride : effectiveManagerDept);
+  };
+
+  const handleClose = () => {
+    if (!isEditing) {
+      resetForm();
+    }
+    onClose();
+  };
+
   // ── Fetch permissions from backend on mount ────────
   useEffect(() => {
     if (!isOpen) return;
@@ -62,7 +113,13 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
       try {
         setLoadingPerms(true);
         const res = await api.get("/credentials/permissions");
-        setPermissions(res.data.permissions);
+        const p = res.data.permissions;
+        setPermissions(p);
+        if (!editingCredential && p?.accessLevels?.length > 0) {
+          const canUseDept = p.accessLevels.some((al) => al.value === "department");
+          const defaultLvl = user?.role === "manager" && canUseDept ? "department" : p.accessLevels[0].value;
+          setAccessLevel(defaultLvl);
+        }
       } catch (err) {
         setError("Failed to load credential permissions.");
       } finally {
@@ -70,19 +127,62 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
       }
     };
     fetchPerms();
-  }, [isOpen, api]);
+  }, [isOpen, api, editingCredential, user?.role]);
 
-  // ── Fetch teams for team selector ──────────────────
+  // ── Sync form values when modal opens or editingCredential changes ────────
   useEffect(() => {
     if (!isOpen) return;
-    const fetchTeams = async () => {
-      try {
-        const res = await api.get("/teams");
-        setTeams(res.data.teams || []);
-      } catch {
-        // Teams might not be available for all roles
+    const effectiveDept = initialDepartment || user?.department || fetchedDepartment || "";
+    if (editingCredential) {
+      setStep(2);
+      setSelectedCategory(editingCredential.category || "");
+      setCredentialName(editingCredential.credentialName || editingCredential.siteName || "");
+      setUsername(editingCredential.username || "");
+      setPassword("");
+      setWebsiteUrl(editingCredential.websiteUrl || "");
+      setEnvironment(editingCredential.environment || "");
+      setAccessLevel(editingCredential.accessLevel || "private");
+      setDepartment(editingCredential.department || effectiveDept);
+      setTeam(editingCredential.teamId || "");
+      setProject(editingCredential.project || "");
+      setDescription(editingCredential.description || "");
+      setPasswordExpiresAt(
+        editingCredential.passwordExpiresAt
+          ? new Date(editingCredential.passwordExpiresAt).toISOString().split("T")[0]
+          : ""
+      );
+      setError("");
+      setShowPassword(false);
+      setShowGenerator(false);
+      setBreachWarning("");
+      setBreachShake(false);
+    } else {
+      resetForm(effectiveDept);
+    }
+  }, [isOpen, editingCredential]);
+
+  // ── Fetch teams for team selector ──────────────────
+  const fetchTeams = async () => {
+    try {
+      setLoadingTeams(true);
+      setTeamsError("");
+      const res = await api.get("/teams");
+      setTeams(res.data.teams || []);
+      if (res.data.department) {
+        setFetchedDepartment(res.data.department);
       }
-    };
+    } catch (err) {
+      if (err.response?.status !== 403) {
+        setTeamsError("Failed to load team options.");
+      }
+      setTeams([]);
+    } finally {
+      setLoadingTeams(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
     fetchTeams();
   }, [isOpen, api]);
 
@@ -112,7 +212,7 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
       setTimeout(() => {
         setShowAccessRequest(false);
         setRequestSuccess(false);
-        onClose();
+        handleClose();
       }, 2000);
     } catch (err) {
       setError(err.response?.data?.message || "Failed to submit access request.");
@@ -140,6 +240,7 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
           accessLevel,
           project,
           description,
+          passwordExpiresAt: passwordExpiresAt || null,
         };
         if (password) body.password = password;
         res = await api.put(`/credentials/${editingCredential._id}`, body);
@@ -158,8 +259,10 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
           environment,
           accessLevel,
           teamId: team || undefined,
+          department: user?.role === "manager" ? (effectiveManagerDept || user?.department) : (department || undefined),
           project,
           description,
+          passwordExpiresAt: passwordExpiresAt || null,
         });
       }
 
@@ -170,6 +273,9 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
         setTimeout(() => setBreachShake(false), 600);
         onSaved();
       } else {
+        if (!isEditing) {
+          resetForm();
+        }
         onSaved();
         onClose();
       }
@@ -192,7 +298,7 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
   if (loadingPerms) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+        <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={handleClose} />
         <div className="relative w-full max-w-lg rounded-2xl bg-white dark:bg-vault-card border border-gray-200 dark:border-vault-border shadow-2xl p-12 text-center">
           <div className="w-10 h-10 border-4 border-primary-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
           <p className="text-gray-500 dark:text-gray-400">Loading permissions...</p>
@@ -205,8 +311,8 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
   if (showAccessRequest) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-        <div className="relative w-full max-w-lg rounded-2xl bg-white dark:bg-vault-card border border-gray-200 dark:border-vault-border shadow-2xl">
+        <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={handleClose} />
+        <div className="relative w-full max-w-lg rounded-2xl bg-white dark:bg-vault-card border border-gray-200 dark:border-vault-border shadow-2xl max-h-[90vh] overflow-y-auto">
           <div className="p-6 border-b border-gray-200 dark:border-vault-border">
             <div className="flex items-center gap-3 mb-2">
               <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
@@ -303,7 +409,7 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={handleClose} />
 
       {/* Modal */}
       <div className={`relative w-full ${step === 1 ? "max-w-2xl" : "max-w-lg"} rounded-2xl bg-white dark:bg-vault-card border border-gray-200 dark:border-vault-border shadow-2xl max-h-[90vh] overflow-hidden flex flex-col ${saving ? "scan-line-overlay" : ""}`}>
@@ -387,7 +493,7 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
             <div className="p-4 border-t border-gray-200 dark:border-vault-border shrink-0">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 className="w-full py-2.5 rounded-xl border border-gray-200 dark:border-vault-border text-gray-500 dark:text-gray-400 font-medium hover:bg-gray-50 dark:hover:bg-vault-dark transition-all"
               >
                 Cancel
@@ -453,7 +559,7 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
                   </div>
                   <button
                     type="button"
-                    onClick={onClose}
+                    onClick={handleClose}
                     className="mt-3 w-full py-2 rounded-lg border border-amber-500/30 text-amber-500 dark:text-amber-400 text-sm font-medium hover:bg-amber-500/10 transition-all"
                   >
                     Understood, close
@@ -591,24 +697,115 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
                   </div>
                 )}
 
+                {/* Department Section for Manager */}
+                {user?.role === "manager" && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                      Assigned Department
+                    </label>
+                    {effectiveManagerDept ? (
+                      <div>
+                        <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gray-100 dark:bg-vault-border/40 border border-gray-200 dark:border-vault-border text-gray-900 dark:text-gray-100">
+                          <span className="text-base">🏢</span>
+                          <span className="font-medium">{effectiveManagerDept}</span>
+                          <span className="ml-auto text-xs px-2.5 py-0.5 rounded-full bg-primary-500/10 text-primary-500 font-medium border border-primary-500/20">
+                            Locked
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                          Credentials created by you are automatically restricted to your assigned department.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-sm flex items-start gap-2.5">
+                        <span className="text-lg leading-none">⚠️</span>
+                        <div>
+                          <p className="font-semibold text-amber-800 dark:text-amber-300">No Department Assigned</p>
+                          <p className="text-xs mt-1 text-amber-700 dark:text-amber-400">
+                            You must be assigned to a department by an Administrator before you can create credentials.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Department Input for Admin */}
+                {user?.role !== "manager" && permissions?.fields?.includes("department") && (
+                  <div>
+                    <label htmlFor="cred-dept" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                      Department
+                    </label>
+                    <input
+                      id="cred-dept"
+                      type="text"
+                      value={department}
+                      onChange={(e) => setDepartment(e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-vault-dark border border-gray-200 dark:border-vault-border text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all"
+                      placeholder="e.g. Engineering, Finance, Operations"
+                    />
+                  </div>
+                )}
+
                 {/* Team */}
                 {permissions?.fields?.includes("team") && (
                   <div>
-                    <label htmlFor="cred-team" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-                      Team / Owner {permissions.requiresTeamSelection && <span className="text-red-400">*</span>}
-                    </label>
-                    <select
-                      id="cred-team"
-                      value={team}
-                      onChange={(e) => setTeam(e.target.value)}
-                      required={permissions.requiresTeamSelection}
-                      className="w-full px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-vault-dark border border-gray-200 dark:border-vault-border text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all appearance-none cursor-pointer"
-                    >
-                      <option value="">Select team...</option>
-                      {teams.map((t) => (
-                        <option key={t._id} value={t._id}>{t.name}</option>
-                      ))}
-                    </select>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="cred-team" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Team / Owner {permissions.requiresTeamSelection && <span className="text-red-400">*</span>}
+                      </label>
+                      {loadingTeams && (
+                        <span className="text-xs text-gray-400 flex items-center gap-1">
+                          <span className="w-3 h-3 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
+                          Loading teams...
+                        </span>
+                      )}
+                    </div>
+                    {teamsError ? (
+                      <div className="flex items-center justify-between p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500">
+                        <span>{teamsError}</span>
+                        <button
+                          type="button"
+                          onClick={fetchTeams}
+                          className="underline font-medium hover:text-rose-600 ml-2"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ) : (
+                      <select
+                        id="cred-team"
+                        value={team}
+                        onChange={(e) => setTeam(e.target.value)}
+                        required={permissions.requiresTeamSelection}
+                        disabled={loadingTeams}
+                        className="w-full px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-vault-dark border border-gray-200 dark:border-vault-border text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all appearance-none cursor-pointer disabled:opacity-50"
+                      >
+                        {teams.length === 0 ? (
+                          <option value="">
+                            {user?.role === "manager"
+                              ? `Department-wide (${effectiveManagerDept || "Department"})`
+                              : "No teams available"}
+                          </option>
+                        ) : (
+                          <>
+                            <option value="">
+                              {user?.role === "manager"
+                                ? `Department-wide (${effectiveManagerDept || "Department"})`
+                                : "Select team..."}
+                            </option>
+                            {teams.map((t) => (
+                              <option key={t._id} value={t._id}>{t.name}</option>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                    )}
+                    {user?.role === "manager" && teams.length === 0 && !loadingTeams && !teamsError && (
+                      <p className="text-xs text-gray-400 mt-1">
+                        No sub-teams configured. Credential will be accessible at the {effectiveManagerDept || user?.department || "department"} department level.
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -666,25 +863,74 @@ function AddCredentialModal({ isOpen, onClose, onSaved, editingCredential }) {
                   </div>
                 )}
 
+                {/* Password Expiry Date */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="cred-expiry" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                      Password Expiry Date
+                    </label>
+                    {passwordExpiresAt && (
+                      <button
+                        type="button"
+                        onClick={() => setPasswordExpiresAt("")}
+                        className="text-xs text-rose-500 hover:text-rose-600 transition-colors"
+                      >
+                        Clear Expiry
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="cred-expiry"
+                    type="date"
+                    value={passwordExpiresAt}
+                    onChange={(e) => setPasswordExpiresAt(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-vault-dark border border-gray-200 dark:border-vault-border text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all"
+                  />
+                  {/* Quick presets */}
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {[
+                      { label: "+30 Days", days: 30 },
+                      { label: "+60 Days", days: 60 },
+                      { label: "+90 Days", days: 90 },
+                      { label: "+1 Year", days: 365 },
+                    ].map(({ label, days }) => (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => {
+                          const d = new Date();
+                          d.setDate(d.getDate() + days);
+                          setPasswordExpiresAt(d.toISOString().split("T")[0]);
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-xs font-medium bg-gray-100 dark:bg-vault-border/50 text-gray-600 dark:text-gray-400 hover:bg-primary-500/10 hover:text-primary-600 dark:hover:text-primary-400 transition-all border border-gray-200/50 dark:border-vault-border"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Actions */}
                 <div className="flex gap-3 pt-2">
                   <button
                     type="button"
-                    onClick={isEditing ? onClose : () => setStep(1)}
+                    onClick={isEditing ? handleClose : () => setStep(1)}
                     className="flex-1 py-2.5 rounded-xl border border-gray-200 dark:border-vault-border text-gray-500 dark:text-gray-400 font-medium hover:bg-gray-50 dark:hover:bg-vault-dark transition-all"
                   >
                     {isEditing ? "Cancel" : "Back"}
                   </button>
                   <button
                     type="submit"
-                    disabled={saving}
-                    className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-primary-600 to-primary-500 text-white font-semibold shadow-lg shadow-primary-500/20 hover:shadow-primary-500/30 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 disabled:opacity-50 disabled:hover:scale-100"
+                    disabled={saving || (user?.role === "manager" && !effectiveManagerDept)}
+                    className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-primary-600 to-primary-500 text-white font-semibold shadow-lg shadow-primary-500/20 hover:shadow-primary-500/30 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 disabled:opacity-50 disabled:hover:scale-100 disabled:cursor-not-allowed"
                   >
                     {saving ? (
                       <span className="inline-flex items-center gap-2">
                         <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                         Scanning…
                       </span>
+                    ) : (user?.role === "manager" && !effectiveManagerDept) ? (
+                      "Department Required"
                     ) : isEditing ? (
                       "Update"
                     ) : (

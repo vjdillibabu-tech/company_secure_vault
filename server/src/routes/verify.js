@@ -57,9 +57,6 @@ router.post("/email/send", verifyToken, async (req, res) => {
     res.status(200).json({
       message: "Verification code sent to your email.",
       expiresInMinutes: OTP_EXPIRY_MINUTES,
-      // DEV ONLY: Include OTP in response for easy testing
-      // Remove this in production!
-      ...(process.env.NODE_ENV !== "production" && { devOTP: otp }),
     });
   } catch (error) {
     console.error("Send email OTP error:", error);
@@ -175,8 +172,6 @@ router.post("/phone/send", verifyToken, async (req, res) => {
     res.status(200).json({
       message: "Verification code sent to your phone.",
       expiresInMinutes: OTP_EXPIRY_MINUTES,
-      // DEV ONLY: Include OTP in response for easy testing
-      ...(process.env.NODE_ENV !== "production" && { devOTP: otp }),
     });
   } catch (error) {
     console.error("Send phone OTP error:", error);
@@ -283,3 +278,4 @@ router.post("/skip", verifyToken, async (req, res) => {
 });
 
 module.exports = router;
+

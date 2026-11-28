@@ -8,6 +8,12 @@ const accessRequestSchema = new mongoose.Schema(
       required: [true, "Requester is required"],
       index: true,
     },
+    credentialId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Credential",
+      default: null,
+      index: true,
+    },
     // What type of access is being requested
     requestType: {
       type: String,

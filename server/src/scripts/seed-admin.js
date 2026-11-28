@@ -4,8 +4,17 @@ const dotenv = require("dotenv");
 const path = require("path");
 const fs = require("fs");
 
-// Force Google DNS for Atlas SRV resolution
-dns.setServers(["8.8.8.8", "8.8.4.4"]);
+// DNS Resolution: Prefer system default DNS resolution (standard for cloud platforms like Render).
+// If custom DNS servers are explicitly provided via DNS_SERVERS (comma-separated), apply them.
+if (process.env.DNS_SERVERS) {
+  const customServers = process.env.DNS_SERVERS
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (customServers.length > 0) {
+    dns.setServers(customServers);
+  }
+}
 
 // Load environment variables from the project root .env
 dotenv.config({ path: path.join(__dirname, "..", "..", "..", ".env") });

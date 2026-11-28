@@ -5,6 +5,7 @@ import AddCredentialModal from "../components/AddCredentialModal";
 import DeleteConfirmModal from "../components/DeleteConfirmModal";
 import IdentityVerificationModal from "../components/IdentityVerificationModal";
 import PasswordUpdateModal from "../components/PasswordUpdateModal";
+import ShareCredentialModal from "../components/ShareCredentialModal";
 import { getCategoryIcon, getRoleDisplay } from "../config/credentialConfig";
 
 function Dashboard() {
@@ -29,6 +30,10 @@ function Dashboard() {
   const [showPasswordUpdateModal, setShowPasswordUpdateModal] = useState(false);
   const [credentialForUpdate, setCredentialForUpdate] = useState(null);
 
+  // Share credential modal state
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareTargetCredential, setShareTargetCredential] = useState(null);
+
   // Revealed passwords — keyed by credential id
   const [revealedPasswords, setRevealedPasswords] = useState({});
   const [revealingId, setRevealingId] = useState(null);
@@ -41,21 +46,47 @@ function Dashboard() {
 
   // Filter state
   const [categoryFilter, setCategoryFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [expiryAlerts, setExpiryAlerts] = useState([]);
 
   const roleDisplay = getRoleDisplay(user?.role);
 
   const fetchCredentials = useCallback(async () => {
     try {
       setError("");
-      const res = await api.get("/credentials");
-      setCredentials(res.data.credentials);
+      const params = {};
+      if (statusFilter !== "all") params.status = statusFilter;
+
+      const [res, alertsRes] = await Promise.allSettled([
+        api.get("/credentials", { params }),
+        api.get("/credentials/expiry-alerts"),
+      ]);
+
+      if (res.status === "fulfilled") {
+        setCredentials(res.value.data.credentials || []);
+      } else {
+        setError(res.reason?.response?.data?.message || "Failed to load credentials.");
+      }
+
+      if (alertsRes.status === "fulfilled") {
+        setExpiryAlerts(alertsRes.value.data.alerts || []);
+      }
     } catch (err) {
       setError(err.response?.data?.message || "Failed to load credentials.");
     } finally {
       setLoading(false);
     }
-  }, [api]);
+  }, [api, statusFilter]);
+
+  const handleDismissAlert = async (alertId) => {
+    try {
+      await api.patch(`/credentials/expiry-alerts/${alertId}/dismiss`);
+      setExpiryAlerts((prev) => prev.filter((a) => a._id !== alertId));
+    } catch (err) {
+      console.error("Failed to dismiss alert:", err);
+    }
+  };
 
   useEffect(() => {
     fetchCredentials();
@@ -237,10 +268,11 @@ function Dashboard() {
   // Filter credentials
   const filteredCredentials = credentials.filter((cred) => {
     const matchesCategory = !categoryFilter || cred.category === categoryFilter;
+    const matchesStatus = statusFilter === "all" || cred.status === statusFilter;
     const matchesSearch = !searchQuery ||
       (cred.credentialName || cred.siteName || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
       cred.username.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesCategory && matchesSearch;
+    return matchesCategory && matchesStatus && matchesSearch;
   });
 
   // Get unique categories from current credentials
@@ -284,6 +316,17 @@ function Dashboard() {
       return true;
     }
     return cred.addedBy?._id === user?.id || cred.addedBy === user?.id;
+  };
+
+  // Check if user can share with employee
+  const canShare = (cred) => {
+    if (user?.role === "super_admin" || user?.role === "admin") return true;
+    if (user?.role === "manager") {
+      const userDept = user?.department ? user.department.trim().toLowerCase() : "";
+      const credDept = cred?.department ? cred.department.trim().toLowerCase() : "";
+      return isOwner(cred) || (userDept && userDept === credDept);
+    }
+    return false;
   };
 
   return (
@@ -393,6 +436,78 @@ function Dashboard() {
           ))}
         </div>
 
+        {/* Expiry Alerts Banner */}
+        {expiryAlerts.length > 0 && (
+          <div className="mb-8 p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xl">⚠️</span>
+                <div>
+                  <h3 className="font-bold text-sm sm:text-base text-gray-900 dark:text-gray-100">
+                    Password Expiry Reminders ({expiryAlerts.length})
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Credentials scheduled for mandatory rotation (30d, 14d, 7d, 1d, and expired).
+                  </p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500 text-white">
+                Attention Required
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+              {expiryAlerts.map((alert) => (
+                <div
+                  key={alert._id}
+                  className="p-3.5 rounded-xl bg-white dark:bg-vault-card border border-amber-500/20 shadow-sm flex flex-col justify-between gap-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h4 className="font-bold text-xs text-gray-900 dark:text-gray-100 truncate max-w-[180px]">
+                        {alert.credentialName}
+                      </h4>
+                      <p className="text-[11px] text-gray-400 mt-0.5">
+                        Dept: {alert.department || "Company"} • Expiry: {new Date(alert.expiryDate).toLocaleDateString()}
+                      </p>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      alert.isExpired
+                        ? "bg-rose-500 text-white"
+                        : "bg-amber-500 text-white"
+                    }`}>
+                      {alert.isExpired ? "Expired" : `${alert.remainingDays}d Left`}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-gray-100 dark:border-vault-border text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = credentials.find((c) => c._id === alert.credentialId);
+                        if (target) {
+                          setCredentialForUpdate(target);
+                          setShowPasswordUpdateModal(true);
+                        }
+                      }}
+                      className="text-primary-600 dark:text-primary-400 font-semibold hover:underline"
+                    >
+                      Update Password →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDismissAlert(alert._id)}
+                      className="text-[11px] text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Filter bar */}
         <div className="flex flex-col sm:flex-row gap-3 mb-6">
           <div className="relative flex-1">
@@ -407,6 +522,17 @@ function Dashboard() {
               className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-vault-card border border-gray-200 dark:border-vault-border text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all text-sm"
             />
           </div>
+          {/* Status Filter */}
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-4 py-2.5 rounded-xl bg-white dark:bg-vault-card border border-gray-200 dark:border-vault-border text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all text-sm appearance-none cursor-pointer min-w-[150px]"
+          >
+            <option value="all">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="expiring_soon">Expiring Soon (≤30d)</option>
+            <option value="expired">Expired</option>
+          </select>
           {activeCategories.length > 0 && (
             <select
               value={categoryFilter}
@@ -521,33 +647,32 @@ function Dashboard() {
                         </span>
                       </td>
 
-                      {/* Breach Status */}
+                      {/* Status */}
                       <td className="px-6 py-4">
-                        {cred.compromised ? (
-                          <span
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-red-500/10 text-red-500 dark:text-red-400 border border-red-500/20"
-                            title={`Found in ${cred.breachCount?.toLocaleString()} data breaches`}
-                          >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                            Breached{cred.breachCount ? ` (${cred.breachCount.toLocaleString()}×)` : ""}
-                          </span>
-                        ) : cred.breachCheckFailed ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-500/10 text-amber-500 dark:text-amber-400 border border-amber-500/20">
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                            Unknown
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 border border-emerald-500/20">
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                            </svg>
-                            Safe
-                          </span>
-                        )}
+                        <div className="flex flex-col gap-1 items-start">
+                          {cred.status === "expired" ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                              Expired {cred.remainingDays !== null ? `(${Math.abs(cred.remainingDays)}d ago)` : ""}
+                            </span>
+                          ) : cred.status === "expiring_soon" ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                              Expires in {cred.remainingDays}d
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              Active
+                            </span>
+                          )}
+
+                          {cred.compromised && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-red-500/10 text-red-500 dark:text-red-400"
+                              title={`Found in ${cred.breachCount?.toLocaleString()} data breaches`}
+                            >
+                              Breached
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Username */}
@@ -636,6 +761,20 @@ function Dashboard() {
                       {/* Actions */}
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          {canShare(cred) && (
+                            <button
+                              onClick={() => {
+                                setShareTargetCredential(cred);
+                                setShowShareModal(true);
+                              }}
+                              className="p-2 rounded-lg text-gray-400 dark:text-gray-500 hover:text-indigo-500 dark:hover:text-indigo-400 hover:bg-indigo-500/10 transition-all"
+                              title="Share with employee"
+                            >
+                              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+                              </svg>
+                            </button>
+                          )}
                           {canEdit(cred) && (
                             <button
                               onClick={() => handleEdit(cred)}
@@ -676,6 +815,7 @@ function Dashboard() {
         onClose={handleModalClose}
         onSaved={fetchCredentials}
         editingCredential={editingCredential}
+        department={user?.department}
       />
 
       <DeleteConfirmModal
@@ -702,6 +842,13 @@ function Dashboard() {
         onClose={() => setShowPasswordUpdateModal(false)}
         credential={credentialForUpdate}
         onPasswordUpdated={handlePasswordUpdated}
+      />
+
+      <ShareCredentialModal
+        isOpen={showShareModal}
+        onClose={() => setShowShareModal(false)}
+        credential={shareTargetCredential}
+        onSuccess={fetchCredentials}
       />
     </SidebarLayout>
   );
