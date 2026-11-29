@@ -1,3 +1,5 @@
+const dns = require("dns");
+dns.setServers(["8.8.8.8", "8.8.4.4"]);
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
@@ -75,6 +77,15 @@ app.use("/api/access-reviews", accessReviewRoute);
 
 // --------------- Start server ---------------
 const startServer = async () => {
+  if (
+    process.env.NODE_ENV === "production" &&
+    (!process.env.SEED_ADMIN_EMAIL || !process.env.SEED_ADMIN_PASSWORD)
+  ) {
+    throw new Error(
+      "SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD must be configured in production."
+    );
+  }
+
   await connectDB();
 
   // Ensure all collections exist in MongoDB (visible in Compass/Atlas)
@@ -88,9 +99,13 @@ const startServer = async () => {
   ]);
   console.log("📦 Collections initialized: users, teams, credentials, auditlogs, accessrequests, departments");
 
-  // Auto-seed a super_admin account in in-memory mode (for dev/testing)
-  const seedEmail = process.env.SEED_ADMIN_EMAIL || "admin@testvault.com";
-  const seedPassword = process.env.SEED_ADMIN_PASSWORD || "Admin123!";
+  // Seed the initial super_admin account; production credentials are required above.
+  const seedEmail =
+    process.env.SEED_ADMIN_EMAIL ||
+    (process.env.NODE_ENV === "production" ? null : "admin@testvault.com");
+  const seedPassword =
+    process.env.SEED_ADMIN_PASSWORD ||
+    (process.env.NODE_ENV === "production" ? null : "Admin123!");
   const existingAdmin = await User.findOne({ email: seedEmail });
   if (!existingAdmin) {
     const salt = await bcrypt.genSalt(12);
@@ -109,7 +124,7 @@ const startServer = async () => {
   }
 
   const server = app.listen(PORT, () => {
-    console.log(`🚀 Server running on http://localhost:${PORT}`);
+    console.log(`🚀 Server listening on port ${PORT}`);
   });
 
   server.on("error", (err) => {
@@ -124,6 +139,9 @@ const startServer = async () => {
   });
 };
 
-startServer();
+startServer().catch((err) => {
+  console.error("❌ Server startup failed:", err.message);
+  process.exit(1);
+});
 
 module.exports = app;
