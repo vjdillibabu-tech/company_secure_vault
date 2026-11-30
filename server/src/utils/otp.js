@@ -404,8 +404,33 @@ async function sendNewDeviceLoginNotification(userEmail, deviceData = {}) {
   console.log(`📧 [Security Alert (Mock/Test)] New device login notification for ${maskEmail(userEmail)} (${browser} on ${os})`);
   return { success: true };
 }
+async function testResendConnection() {
+  try {
+    const resend = new Resend(process.env.RESEND_API_KEY.trim());
+
+    const { data, error } = await resend.emails.send({
+      from: "Company Vault <onboarding@resend.dev>",
+      to: ["vjdillibabustu@gmail.com"],
+      subject: "Company Vault - OTP Test",
+      text: "Your Resend email integration is working!",
+    });
+
+    if (error) {
+      console.error("❌ Resend failed:", error.message);
+      return false;
+    }
+
+    console.log("✅ Resend API working!");
+    console.log("Email ID:", data?.id);
+    return true;
+  } catch (error) {
+    console.error("❌ Error:", error.message);
+    return false;
+  }
+}
 
 module.exports = {
+  testResendConnection,
   generateOTP,
   getOTPExpiry,
   validateOTP,

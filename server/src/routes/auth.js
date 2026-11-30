@@ -1,3 +1,4 @@
+
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -15,7 +16,7 @@ const {
   sendAdminRegistrationNotification,
   sendNewDeviceLoginNotification,
   maskEmail,
-  isSMTPConfigured,
+  isResendConfigured,
 } = require("../utils/otp");
 const { parseUserAgent, isUnfamiliarDevice } = require("../utils/deviceDetector");
 
@@ -496,7 +497,7 @@ router.post("/login", async (req, res) => {
     }
 
     // Check if email service is configured (Requirement 12)
-    const isConfigured = isSMTPConfigured();
+    const isConfigured = isResendConfigured();
     if (!isConfigured && process.env.NODE_ENV !== "test") {
       return res.status(503).json({
         message: "Two-Factor Authentication email service is not configured. An active SMTP email service is required to deliver your login verification code. Please contact your administrator.",
@@ -860,7 +861,7 @@ const handleResendLogin2FA = async (req, res) => {
     }
 
     // Check email service
-    const isConfigured = isSMTPConfigured();
+    const isConfigured = isResendConfigured();
     if (!isConfigured && process.env.NODE_ENV !== "test") {
       return res.status(503).json({
         message: "Two-Factor Authentication email service is not configured. Please contact your administrator.",

@@ -18,6 +18,7 @@ const accessReviewRoute = require("./routes/accessReview");
 const bcrypt = require("bcryptjs");
 const path = require("path");
 const { User, Team, Credential, AuditLog, AccessRequest, Department } = require("./models");
+const { testResendConnection } = require("./utils/otp");
 
 // Load environment variables (supports running from root or server directory)
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
@@ -125,6 +126,7 @@ const startServer = async () => {
 
   const server = app.listen(PORT, () => {
     console.log(`🚀 Server listening on port ${PORT}`);
+    testResendConnection();
   });
 
   server.on("error", (err) => {
