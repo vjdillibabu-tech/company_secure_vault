@@ -1,3 +1,4 @@
+const { Resend } = require("resend");
 const crypto = require("crypto");
 const nodemailer = require("nodemailer");
 
@@ -100,6 +101,12 @@ function isSMTPConfigured() {
 
   return !isPlaceholder;
 }
+function isResendConfigured() {
+  return Boolean(
+    process.env.RESEND_API_KEY?.trim() &&
+    process.env.MAIL_FROM?.trim()
+  );
+}
 
 // ──────────────────────────────────────────────
 // Nodemailer transporter (with dynamic config tracking)
@@ -163,17 +170,13 @@ async function sendEmailOTP(email, otp, options = {}) {
   const { purpose = "verification", expiryMinutes = OTP_EXPIRY_MINUTES } = options;
   const isPasswordReset = purpose === "password-reset";
   const isLogin2FA = purpose === "login-2fa";
-  const transporter = getTransporter();
 
-  if (transporter && process.env.NODE_ENV !== "test") {
-    // ════════════════════════════════════════════════
-    // PRODUCTION / LIVE SMTP MODE: Send real email via Nodemailer
-    // ════════════════════════════════════════════════
-    const smtpUser = process.env.SMTP_USER.trim();
-    let from = process.env.SMTP_FROM ? process.env.SMTP_FROM.trim() : "";
-    if (!from || from.includes("your-email@gmail.com")) {
-      from = `Company Vault <${smtpUser}>`;
-    }
+  if (process.env.NODE_ENV === "test") {
+    return { success: true, message: "OTP sent to email (test environment)" };
+  }
+
+  if (isResendConfigured()) {
+    const resend = new Resend(process.env.RESEND_API_KEY.trim());
 
     const emailSubject = isLogin2FA
       ? "Company Vault — Two-Factor Authentication Code"
@@ -194,91 +197,57 @@ async function sendEmailOTP(email, otp, options = {}) {
       : "To verify your identity, use the code below:";
 
     try {
-      await transporter.sendMail({
-        from,
-        to: email,
+      const { data, error } = await resend.emails.send({
+        from: process.env.MAIL_FROM.trim(),
+        to: [email],
         subject: emailSubject,
         text: [
-          isLogin2FA
-            ? "Your Company Vault login 2FA verification code is:"
-            : isPasswordReset
-            ? "Your Company Vault password reset code is:"
-            : "Your Company Vault verification code is:",
+          `${emailHeading}:`,
           "",
-          `    ${otp}`,
+          otp,
           "",
           `This code expires in ${expiryMinutes} minutes.`,
           "",
           "If you did not attempt to sign in, please secure your account immediately.",
-          "",
-          "— Company Vault Security",
         ].join("\n"),
         html: `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 32px 24px;">
-            <div style="text-align: center; margin-bottom: 32px;">
-              <div style="display: inline-block; background: linear-gradient(135deg, #3b82f6, #6366f1); border-radius: 12px; padding: 12px; margin-bottom: 16px;">
-                <svg width="28" height="28" fill="none" viewBox="0 0 24 24" stroke="white" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
-                </svg>
-              </div>
-              <h2 style="color: #1f2937; font-size: 20px; font-weight: 700; margin: 0;">${emailHeading}</h2>
+          <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 32px 24px;">
+            <h2 style="color: #1f2937;">${emailHeading}</h2>
+            <p style="color: #6b7280;">${emailIntro}</p>
+            <div style="background: #f3f4f6; border-radius: 12px; padding: 20px; text-align: center;">
+              <span style="font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #1f2937;">
+                ${otp}
+              </span>
             </div>
-            <p style="color: #6b7280; font-size: 14px; line-height: 1.6; margin-bottom: 24px;">
-              ${emailIntro}
-            </p>
-            <div style="background: #f3f4f6; border-radius: 12px; padding: 20px; text-align: center; margin-bottom: 24px;">
-              <span style="font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #1f2937; font-family: 'Courier New', monospace;">${otp}</span>
-            </div>
-            <p style="color: #9ca3af; font-size: 12px; text-align: center; margin-bottom: 4px;">
-              This code expires in <strong>${expiryMinutes} minutes</strong>.
-            </p>
-            <p style="color: #9ca3af; font-size: 12px; text-align: center;">
-              If you did not attempt to sign in, please secure your account immediately.
-            </p>
-            <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
-            <p style="color: #d1d5db; font-size: 11px; text-align: center;">
-              Company Vault Security — Never share this code with anyone.
-            </p>
+            <p>This code expires in <strong>${expiryMinutes} minutes</strong>.</p>
+            <p>Never share this code with anyone.</p>
+            <p>Company Vault Security</p>
           </div>
         `,
       });
 
-      console.log(`📧 2FA OTP email successfully delivered to ${maskEmail(email)}`);
+      if (error) {
+        throw new Error(error.message || "Resend email delivery failed");
+      }
+
+      console.log(`Resend OTP email accepted for ${maskEmail(email)}; ID: ${data?.id || "unknown"}`);
+
       return { success: true, message: "OTP sent to email" };
     } catch (mailError) {
-      console.error(`❌ SMTP delivery failed to ${maskEmail(email)}:`, mailError.message);
+      console.error(`Resend delivery failed to ${maskEmail(email)}:`, mailError.message);
       throw mailError;
     }
   }
 
-  // ════════════════════════════════════════════════
-  // TEST MODE: Avoid real delivery, never log plaintext OTP for 2FA
-  // ════════════════════════════════════════════════
-  if (process.env.NODE_ENV === "test") {
-    return { success: true, message: "OTP sent to email (test environment)" };
-  }
-
-  // ════════════════════════════════════════════════
-  // SECURITY CHECK: If no email service is configured, report the requirement.
-  // Never display fake OTPs or log plaintext OTPs to console for 2FA.
-  // ════════════════════════════════════════════════
   if (isLogin2FA || process.env.NODE_ENV === "production") {
-    throw new Error("SMTP email service is not configured. Two-Factor Authentication requires an active email service to deliver verification codes.");
+    throw new Error(
+      "Email service is not configured. Configure RESEND_API_KEY and MAIL_FROM."
+    );
   }
 
-  console.log(`\n📧 ─── EMAIL OTP (DEV FALLBACK) ────────────`);
-  console.log(`   To:      ${maskEmail(email)}`);
-  console.log(`   Purpose: ${isPasswordReset ? "Password Reset" : "Verification"}`);
-  console.log(`   Code:    ${otp}`);
-  console.log(`   Expires in: ${expiryMinutes} minutes`);
-  console.log(`───────────────────────────────────────────\n`);
-
-  // Simulate network delay
-  await new Promise((resolve) => setTimeout(resolve, 300));
-
-  return { success: true, message: "OTP sent to email (dev fallback: see server console)" };
+  console.log(`Email OTP (development): ${maskEmail(email)}`);
+  return { success: true, message: "Development email fallback" };
 }
-
 /**
  * Simulate sending a phone OTP via SMS.
  * In production, integrate with Twilio, AWS SNS, etc.
@@ -447,9 +416,11 @@ module.exports = {
   sendNewDeviceLoginNotification,
   sendPhoneOTP,
   isSMTPConfigured,
+  isResendConfigured,
   maskEmail,
   getTransporter,
   OTP_LENGTH,
   OTP_EXPIRY_MINUTES,
   MAX_OTP_ATTEMPTS,
+
 };
