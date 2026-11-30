@@ -92,7 +92,7 @@ Deploy them as separate services from this repository:
    not the account password. `SMTP_SERVICE` is set to `gmail` by the Render
    Blueprint.
 
-### Frontend on Vercel
+### Frontend on Render
 
 1. Import the same repository and set the Vercel project Root Directory to
    `client`. Vercel detects Vite; the build command is `npm run build` and the
